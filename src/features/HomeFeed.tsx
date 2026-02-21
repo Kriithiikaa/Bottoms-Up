@@ -14,6 +14,7 @@ import EventDetailsModal from './EventDetailsModal';
 import Icon from '../components/Icon';
 import { Event } from '../constants/Events';
 import { getSavedEvents, saveEvent, removeSavedEvent, subscribeSavedEvents, getRsvpedEvents, subscribeRsvpedEvents } from '../constants/storage';
+import { formatEventDate, getDateBucket } from '../utils/date';
 
 export type HomeFeedItem = {
   id: string;
@@ -32,6 +33,7 @@ type HomeFeedProps = {
   onFilteredChange?: (items: HomeFeedItem[]) => void;
   filterActive?: boolean;
   showSearch?: boolean;
+  onShareEvent?: (event: Event) => void;
 };
 
 const WHEN_OPTIONS: Array<'today' | 'tomorrow' | 'later'> = ['today', 'tomorrow', 'later'];
@@ -39,10 +41,10 @@ const WHEN_OPTIONS: Array<'today' | 'tomorrow' | 'later'> = ['today', 'tomorrow'
 const toFeedItemFromEvent = (ev: Event): HomeFeedItem => ({
   id: ev.id,
   title: ev.title,
-  subtitle: ev.date,
+  subtitle: formatEventDate(ev.date),
   location: ev.location,
   image: ev.image,
-  when: undefined,
+  when: getDateBucket(ev.date),
   tags: ev.category ? [ev.category] : [],
   description: ev.description,
   original: ev,
@@ -53,6 +55,7 @@ export default function HomeFeed({
   onFilteredChange,
   filterActive,
   showSearch = true,
+  onShareEvent,
 }: HomeFeedProps) {
   const [selected, setSelected] = useState<HomeFeedItem | null>(null);
   const [timeFilters, setTimeFilters] = useState<Array<'today' | 'tomorrow' | 'later'>>([]);
@@ -122,7 +125,13 @@ export default function HomeFeed({
       try {
         // eslint-disable-next-line no-console
         console.log('[HomeFeed] saveItem', item.id);
-        saveEvent({ id: item.id, title: item.title, subtitle: item.subtitle, location: item.location, image: item.image });
+        saveEvent({
+          id: item.id,
+          title: item.title,
+          subtitle: item.subtitle,
+          location: item.location,
+          image: item.image,
+        });
       } catch (e) {
         // ignore
       }
@@ -171,7 +180,6 @@ export default function HomeFeed({
       location={item.location}
       image={item.image}
       onPress={() => setSelected(item)}
-      onShare={() => console.log('Share', item.id)}
       saved={savedIds.includes(item.id)}
       rsvped={rsvpedIds.includes(item.id)}
       onSwipeRight={() => saveItem(item)}
@@ -270,6 +278,7 @@ export default function HomeFeed({
         onRelatedSelect={(ev) => {
           setSelected(toFeedItemFromEvent(ev));
         }}
+        onShareToChat={onShareEvent}
         onSavedChange={(id, saved) => {
           if (!id) return;
           setSavedIds((prev) => {

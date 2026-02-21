@@ -11,6 +11,7 @@ type Props = {
   onPressHome?: () => void;
   onPressSaved?: () => void;
   onPressChat?: () => void;
+  homeView?: 'Feed' | 'Cards';
   searchVisible?: boolean;
   onChangeSearchVisible?: (visible: boolean) => void;
   filterActive?: boolean;
@@ -22,6 +23,7 @@ export default function BottomTabs({
   onPressHome,
   onPressSaved,
   onPressChat,
+  homeView = 'Feed',
   searchVisible = false,
   onChangeSearchVisible,
   filterActive = false,
@@ -33,7 +35,7 @@ export default function BottomTabs({
     { key: 'chat', icon: 'message-text', onPress: onPressChat },
   ];
 
-  const showActions = activeTab === 'home';
+  const showActions = activeTab === 'home' && homeView === 'Feed';
 
   return (
     <View style={[styles.wrapper, { bottom: 12 }]}>

@@ -1,13 +1,8 @@
-import React, { useRef } from 'react';
-import {
-  Animated,
-  Dimensions,
-  Image,
-  PanResponder,
-  StyleSheet,
-  Text,
-} from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import { Animated, Dimensions, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { Event } from '../constants/Events';
+import EventCard from '../components/EventCard';
+import { formatEventDate } from '../utils/date';
 
 const screenWidth = Dimensions.get('window').width;
 
@@ -16,6 +11,8 @@ type Props = {
   onSwipeRight: (event: Event) => void;
   onSwipeLeft: (event: Event) => void;
   saved?: boolean;
+  index: number;
+  total: number;
 };
 
 export default function SwipeableCard({
@@ -23,6 +20,8 @@ export default function SwipeableCard({
   onSwipeRight,
   onSwipeLeft,
   saved = false,
+  index,
+  total,
 }: Props) {
   const position = useRef(new Animated.ValueXY()).current;
   const descriptionText = event.description || 'Details coming soon';
@@ -80,10 +79,30 @@ export default function SwipeableCard({
     })
   ).current;
 
+  const cardStyle = useMemo(() => {
+    return {
+      zIndex: total - index,
+      top: 0,
+      transform: [...position.getTranslateTransform()],
+    };
+  }, [index, position, total]);
+
+  const cardData = useMemo(
+    () => ({
+      title: event.title,
+      time: formatEventDate(event.date),
+      location: event.location || 'Location TBD',
+      tags: event.category ? [event.category] : [],
+      description: descriptionText,
+      image: event.image,
+    }),
+    [descriptionText, event],
+  );
+
   return (
     <Animated.View
       {...panResponder.panHandlers}
-      style={[position.getLayout(), styles.card]}
+      style={[styles.cardWrapper, cardStyle]}
     >
       {/* Heart (like) and Cross feedback */}
       <Animated.View style={[styles.like, { opacity: likeOpacity }]}>
@@ -103,31 +122,19 @@ export default function SwipeableCard({
       ) : null}
 
       {/* Card content */}
-      <Image source={{ uri: event.image }} style={styles.cardImage} />
-      <Text style={styles.cardTitle}>{event.title}</Text>
-      <Text style={styles.cardDesc}>{descriptionText}</Text>
+      <View pointerEvents="box-none">
+        <EventCard event={cardData} onSave={() => onSwipeRight(event)} onSkip={() => onSwipeLeft(event)} />
+      </View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    width: screenWidth - 40,
-    height: 400,
-    borderRadius: 15,
-    backgroundColor: 'white',
-    padding: 15,
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 5,
+  cardWrapper: {
+    width: screenWidth - 30,
     position: 'absolute',
+    alignSelf: 'center',
   },
-  cardImage: { width: '100%', height: 200, borderRadius: 10, marginBottom: 10 },
-  cardTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 5 },
-  cardDesc: { fontSize: 14, color: '#555' },
-
   like: {
     position: 'absolute',
     top: 20,

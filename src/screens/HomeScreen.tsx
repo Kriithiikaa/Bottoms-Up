@@ -1,87 +1,89 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import HomeFeed, { HomeFeedItem } from '../features/HomeFeed';
 import SwipeableCard from '../features/SwipeableCard';
 import { EVENTS, Event } from '../constants/Events';
 import { saveEvent, removeSavedEvent, getSavedEvents, subscribeSavedEvents } from '../constants/storage';
+import { formatEventDate, getDateBucket } from '../utils/date';
 
-const categories = ['All', 'sports', 'concerts', 'campus'] as const;
-type Category = (typeof categories)[number];
+const planFilters = ['All', 'today', 'tomorrow', 'later'] as const;
+type PlanFilter = (typeof planFilters)[number];
 type ViewMode = 'Feed' | 'Cards';
-
-const formatEventTime = (iso?: string): string => {
-  if (!iso) return 'Time TBD';
-  try {
-    const d = new Date(iso);
-    const dateText = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', weekday: 'short' });
-    return `${dateText} • All day`;
-  } catch (e) {
-    return 'Time TBD';
-  }
-};
 
 type HomeScreenProps = {
   filterActive?: boolean;
   showSearch?: boolean;
   onHideSearch?: () => void;
+  onPressProfile?: () => void;
+  onViewChange?: (view: ViewMode) => void;
+  onShareEvent?: (event: Event) => void;
+  forceView?: ViewMode;
+  planningGroup?: { id: string; name: string; code: string };
+  onPlanEventSelected?: (event: Event) => void;
 };
 
 export default function HomeScreen({
   filterActive,
   showSearch = false,
   onHideSearch,
+  onPressProfile,
+  onViewChange,
+  onShareEvent,
+  forceView,
+  planningGroup,
+  onPlanEventSelected,
 }: HomeScreenProps) {
   const [view, setView] = useState<ViewMode>('Feed');
-  const [selectedCategory, setSelectedCategory] = useState<Category>('All');
-  const [eventsStack, setEventsStack] = useState<Event[]>([...EVENTS].reverse());
+  const [selectedPlanFilter, setSelectedPlanFilter] = useState<PlanFilter>('All');
+  const [removedPlanIds, setRemovedPlanIds] = useState<string[]>([]);
+  const [toast, setToast] = useState<{ message: string; key: number } | null>(null);
   const hideSearch = onHideSearch ?? (() => {});
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 1500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     if (showSearch && view !== 'Feed') {
       setView('Feed');
+      onViewChange?.('Feed');
     }
-  }, [showSearch, view]);
+  }, [showSearch, view, onViewChange]);
 
-  const handleSwipeRight = () => removeTopEvent();
-  const handleSwipeLeft = () => removeTopEvent();
+  useEffect(() => {
+    onViewChange?.(view);
+  }, [view, onViewChange]);
 
-  const removeTopEvent = () =>
-    setEventsStack((prev) => prev.slice(0, prev.length - 1));
+  useEffect(() => {
+    if (forceView && forceView !== view) {
+      setView(forceView);
+      onViewChange?.(forceView);
+    }
+  }, [forceView, view, onViewChange]);
+
+  const removeEventFromPlan = useCallback((id?: string) => {
+    if (!id) return;
+    setRemovedPlanIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
 
   // Helper to convert event.date to 'today' | 'tomorrow' | 'later'
-  const deriveWhen = (isoDate?: string): 'today' | 'tomorrow' | 'later' => {
-    if (!isoDate) return 'later';
-    try {
-      const d = new Date(isoDate);
-      const now = new Date();
-      // normalize to midnight
-      const md = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-      const mn = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const diff = Math.round((md.getTime() - mn.getTime()) / (24 * 60 * 60 * 1000));
-      if (diff === 0) return 'today';
-      if (diff === 1) return 'tomorrow';
-      return 'later';
-    } catch (e) {
-      return 'later';
-    }
-  };
-
   // map eventsStack into HomeFeed item shape
   const feedItems: HomeFeedItem[] = useMemo(
     () =>
-      eventsStack.map((e) => ({
+      [...EVENTS].map((e) => ({
         id: e.id,
         title: e.title,
-        subtitle: formatEventTime(e.date),
+        subtitle: formatEventDate(e.date),
         location: e.location || 'Location TBD',
         image: e.image,
-        when: deriveWhen(e.date),
+        when: getDateBucket(e.date),
         tags: e.category ? [e.category] : [],
         description: e.description,
         original: e,
       })),
-    [eventsStack],
+    [],
   );
 
   const [filteredFeedItems, setFilteredFeedItems] = useState<HomeFeedItem[] | null>(null);
@@ -100,12 +102,13 @@ export default function HomeScreen({
 
   const cardsEvents: Event[] = useMemo(() => {
     const baseItems = filteredFeedItems && filteredFeedItems.length ? filteredFeedItems : feedItems;
-    const categoryFiltered =
-      selectedCategory === 'All'
+    const filteredByWhen =
+      selectedPlanFilter === 'All'
         ? baseItems
-        : baseItems.filter((it) => (it.tags || []).some((tag) => tag.toLowerCase() === selectedCategory.toLowerCase()));
-    return categoryFiltered.map((it) => it.original || buildFallbackEvent(it));
-  }, [filteredFeedItems, feedItems, selectedCategory]);
+        : baseItems.filter((it) => (it.when || 'later') === selectedPlanFilter);
+    const visible = filteredByWhen.filter((it) => !removedPlanIds.includes(it.id));
+    return visible.map((it) => it.original || buildFallbackEvent(it));
+  }, [filteredFeedItems, feedItems, removedPlanIds, selectedPlanFilter]);
 
   const [savedIds, setSavedIds] = useState<string[]>([]);
 
@@ -138,8 +141,19 @@ export default function HomeScreen({
       if (isSaved) {
         await removeSavedEvent(ev.id);
       } else {
-        await saveEvent({ id: ev.id, title: ev.title, subtitle: ev.description, location: ev.location, image: ev.image });
+        await saveEvent({
+          id: ev.id,
+          title: ev.title,
+          subtitle: formatEventDate(ev.date),
+          location: ev.location,
+          image: ev.image,
+        });
       }
+      // optimistically update local savedIds so Feed reflects heart state immediately
+      setSavedIds((prev) => {
+        if (isSaved) return prev.filter((id) => id !== ev.id);
+        return prev.includes(ev.id) ? prev : [...prev, ev.id];
+      });
     } catch (e) {
       // ignore
     }
@@ -166,6 +180,17 @@ export default function HomeScreen({
               <Text style={[styles.switchText, view === 'Cards' && styles.switchTextSelected]}>Plan</Text>
             </TouchableOpacity>
           </View>
+          <TouchableOpacity
+            style={styles.profileBtn}
+            onPress={onPressProfile}
+            activeOpacity={0.8}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Image
+              source={{ uri: 'https://images.unsplash.com/photo-1502685104226-ee32379fefbe?w=200&q=80' }}
+              style={styles.profileAvatar}
+            />
+          </TouchableOpacity>
         </View>
       </View>
       {view === 'Feed' ? (
@@ -175,51 +200,70 @@ export default function HomeScreen({
           onFilteredChange={handleFilteredChange}
           filterActive={filterActive}
           showSearch={showSearch}
+          onShareEvent={onShareEvent}
         />
       ) : (
         // Render cards view
         <>
-          {/* Category Tabs */}
-          <View style={styles.categoryContainer}>
-            {categories.map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={[
-                  styles.categoryButton,
-                  selectedCategory === cat && styles.categorySelected,
-                ]}
-                onPress={() => setSelectedCategory(cat)}
-              >
-                <Text
-                  style={[
-                    styles.categoryText,
-                    selectedCategory === cat && styles.categoryTextSelected,
-                  ]}
-                >
-                  {cat.toUpperCase()}
-                </Text>
-              </TouchableOpacity>
-            ))}
+          {/* Plan filter pills (match HomeFeed style) */}
+          <View style={styles.planTagsWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.planTagsScroll}
+            >
+              {planFilters.map((flt) => {
+                const active = selectedPlanFilter === flt;
+                const label =
+                  flt === 'today' ? 'Today' : flt === 'tomorrow' ? 'Tomorrow' : flt === 'later' ? 'Later' : 'All';
+                return (
+                  <TouchableOpacity
+                    key={flt}
+                    style={[styles.planPill, active && styles.planPillActive]}
+                    onPress={() => setSelectedPlanFilter(flt)}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.planPillText, active && styles.planPillTextActive]}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
           </View>
 
           {/* Swipeable Cards */}
-          <View style={styles.swiperContainer}>
-            {cardsEvents.length === 0 ? (
-              <Text style={styles.noEventsText}>No events to show</Text>
-            ) : (
-              cardsEvents.map((event) => (
-                <SwipeableCard
-                  key={event.id}
-                  event={event}
-                  saved={savedIds.includes(event.id)}
-                  onSwipeLeft={handleSwipeLeft}
-                  onSwipeRight={() => {
-                    // toggle saved state for this event; keep card visible so the heart stays
-                    toggleSaveForEvent(event);
-                  }}
-                />
-              ))
-            )}
+          <View style={styles.planArea}>
+            <View style={styles.swiperContainer}>
+              {cardsEvents.length === 0 ? (
+                <Text style={styles.noEventsText}>No events to show</Text>
+              ) : (
+                cardsEvents.map((event, index) => (
+                  <SwipeableCard
+                    key={event.id}
+                    index={index}
+                    total={cardsEvents.length}
+                    event={event}
+                    saved={savedIds.includes(event.id)}
+                    onSwipeLeft={() => {
+                      removeEventFromPlan(event.id);
+                      setToast({ message: 'Skipped', key: Date.now() });
+                    }}
+                    onSwipeRight={() => {
+                      toggleSaveForEvent(event);
+                      removeEventFromPlan(event.id);
+                      setToast({ message: 'Added', key: Date.now() });
+                      if (planningGroup) {
+                        onPlanEventSelected?.(event);
+                      }
+                    }}
+                  />
+                ))
+              )}
+            </View>
+            {toast ? (
+              <View style={styles.toastWrap} key={toast.key} pointerEvents="none">
+                <Text style={styles.toastText}>{toast.message}</Text>
+              </View>
+            ) : null}
           </View>
         </>
       )}
@@ -234,21 +278,36 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 10,
   },
-  categoryContainer: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    marginBottom: 10,
-  },
-  categoryButton: {
-    paddingVertical: 6,
+  planTagsWrap: {
     paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: "#eee",
+    paddingBottom: 8,
   },
-  categorySelected: { backgroundColor: "#FF6347" },
-  categoryText: { fontSize: 14, color: "#555", fontWeight: "bold" },
-  categoryTextSelected: { color: "white" },
-  swiperContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
+  planTagsScroll: {
+    paddingVertical: 8,
+    justifyContent: 'space-between',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  planPill: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: '#f1f3f5',
+    minWidth: 70,
+    alignItems: 'center',
+  },
+  planPillActive: {
+    backgroundColor: '#ffb26b',
+  },
+  planPillText: {
+    color: '#333',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  planPillTextActive: {
+    color: '#8c3d00',
+  },
+  swiperContainer: { flex: 1, justifyContent: "center", alignItems: "center", position: 'relative' },
   noEventsText: {
     fontSize: 16,
     color: "#888",
@@ -266,6 +325,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  profileBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e3e3e7',
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  profileAvatar: { width: '100%', height: '100%' },
   switchBg: {
     flex: 1,
     flexDirection: 'row',
@@ -290,12 +364,14 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   switchSelected: {
-    backgroundColor: '#fff',
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
+    backgroundColor: '#fff8f2',
+    shadowColor: '#f59e42',
+    shadowOpacity: 0.16,
     shadowRadius: 10,
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 3 },
     elevation: 4,
+    borderWidth: 1,
+    borderColor: '#ffd9b0',
   },
   switchText: {
     fontSize: 15,
@@ -303,6 +379,24 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   switchTextSelected: {
-    color: '#111',
+    color: '#8c3d00',
   },
+  planArea: { flex: 1, position: 'relative', width: '100%' },
+  toastWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 70,
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: 'rgba(17,24,39,0.92)',
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 6,
+  },
+  toastText: { color: '#fff', fontWeight: '700' },
 });

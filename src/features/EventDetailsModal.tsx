@@ -19,6 +19,7 @@ import BackdropBlur from '../components/BackdropBlur';
 // linear gradient removed — keep UI simple and dependency-free
 import { saveEvent, removeSavedEvent, getSavedEvents, getRsvpedEvents, saveRsvpedEvent, removeRsvpedEvent, getEventNotesList, addEventNote, removeEventNote, updateEventNote, FriendNote } from '../constants/storage';
 import { EVENTS, Event } from '../constants/Events';
+import { formatEventDate } from '../utils/date';
 
 type Props = {
   visible: boolean;
@@ -32,6 +33,7 @@ type Props = {
   tags?: string[];
   onSavedChange?: (id: string | undefined, saved: boolean) => void;
   onRelatedSelect?: (event: Event) => void;
+  onShareToChat?: (event: Event) => void;
 };
 
 const defaultFriendNotes: FriendNote[] = [
@@ -51,6 +53,7 @@ export default function EventDetailsModal({
   tags,
   onSavedChange,
   onRelatedSelect,
+  onShareToChat,
 }: Props) {
   const [rsvped, setRsvped] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -61,6 +64,7 @@ export default function EventDetailsModal({
   const [noteAction, setNoteAction] = useState<FriendNote | null>(null);
   const [savingNote, setSavingNote] = useState(false);
   const scale = useRef(new Animated.Value(1)).current;
+  const qrSeedRef = useRef<string>('');
 
   const screenHeight = Dimensions.get('window').height;
   const collapsedTop = Math.max(screenHeight * 0.35, screenHeight - 520);
@@ -86,6 +90,15 @@ export default function EventDetailsModal({
       mounted = false;
     };
   }, [id]);
+
+  const qrCodeUrl = useMemo(() => {
+    if (!rsvped || !id) return null;
+    if (!qrSeedRef.current) {
+      qrSeedRef.current = Math.random().toString(36).slice(2, 10);
+    }
+    const data = `event:${id}:ticket:${qrSeedRef.current}`;
+    return `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(data)}`;
+  }, [id, rsvped]);
 
   const relatedEvent = useMemo(() => {
     const primaryTag = (tags && tags.length ? tags[0] : undefined)?.toLowerCase();
@@ -191,10 +204,29 @@ export default function EventDetailsModal({
   };
 
   const onShareEvent = async () => {
+    const base = id ? EVENTS.find((ev) => ev.id === id) : undefined;
+    const formattedDate = base?.date ? formatEventDate(base.date) : undefined;
+    const subtitleValue = formattedDate || subtitle;
+    const payload: Event = {
+      id,
+      title: title || 'Event',
+      date: base?.date || undefined,
+      subtitle: subtitleValue,
+      location,
+      image,
+      description,
+      tags,
+    } as Event;
+
+    if (onShareToChat) {
+      onShareToChat(payload);
+      return;
+    }
+
     try {
       const messageParts = [
         title || 'Check this event',
-        subtitle ? `When: ${subtitle}` : null,
+        subtitleValue ? `When: ${subtitleValue}` : null,
         location ? `Where: ${location}` : null,
       ].filter(Boolean);
       const message = messageParts.join('\n');
@@ -311,6 +343,14 @@ export default function EventDetailsModal({
                 <Icon name="share-variant" size={22} color="#1f5dcf" />
               </TouchableOpacity>
             </View>
+
+            {qrCodeUrl ? (
+              <View style={styles.qrBlock}>
+                <Text style={styles.qrHeading}>Your RSVP QR</Text>
+                <Image source={{ uri: qrCodeUrl }} style={styles.qrImage} />
+                <Text style={styles.qrHint}>Show this at the door to confirm your RSVP</Text>
+              </View>
+            ) : null}
 
             {description ? (
               <>
@@ -635,6 +675,33 @@ const styles = StyleSheet.create({
   shareBtn: {
     backgroundColor: '#eef5ff',
     borderColor: '#d8e7ff',
+  },
+  qrBlock: {
+    marginTop: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    backgroundColor: '#f8fafc',
+    borderRadius: 16,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e3e7ef',
+  },
+  qrHeading: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 10,
+  },
+  qrImage: {
+    width: 180,
+    height: 180,
+    borderRadius: 12,
+    backgroundColor: '#fff',
+  },
+  qrHint: {
+    marginTop: 10,
+    color: '#475569',
+    fontSize: 12,
   },
   relatedBlock: {
     marginTop: 6,

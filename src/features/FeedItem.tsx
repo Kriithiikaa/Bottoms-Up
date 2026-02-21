@@ -17,7 +17,6 @@ type Props = {
   location?: string;
   image?: string; // uri
   onPress?: (e?: GestureResponderEvent) => void;
-  onShare?: () => void;
   saved?: boolean;
   rsvped?: boolean;
   onSwipeRight?: () => void;
@@ -31,7 +30,6 @@ export default function FeedItem({
   location,
   image,
   onPress,
-  onShare,
   saved = false,
   rsvped = false,
   onSwipeRight,
@@ -120,7 +118,7 @@ export default function FeedItem({
           </View>
         ) : null}
 
-        {(showHeart || saved) ? (
+        {(showHeart || saved) && !rsvped ? (
           <Animated.View
             pointerEvents="none"
             style={[
